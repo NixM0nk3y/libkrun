@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::fmt;
+use std::str::FromStr;
 
 /// Firecracker aims to support small scale workloads only, so limit the maximum
 /// vCPUs supported.
@@ -91,6 +92,31 @@ impl fmt::Display for CpuFeaturesTemplate {
     }
 }
 
+/// The string did not name a known CPU template.
+#[derive(Debug, Eq, PartialEq)]
+pub struct UnknownCpuTemplate;
+
+impl fmt::Display for UnknownCpuTemplate {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "unknown CPU template (expected one of: c3, t2)")
+    }
+}
+
+/// Parses the template name accepted at the API boundary. Case-insensitive and
+/// surrounding whitespace is ignored, so a name threaded straight from a CLI
+/// flag ("T2", "t2") lands on the same variant.
+impl FromStr for CpuFeaturesTemplate {
+    type Err = UnknownCpuTemplate;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "c3" => Ok(CpuFeaturesTemplate::C3),
+            "t2" => Ok(CpuFeaturesTemplate::T2),
+            _ => Err(UnknownCpuTemplate),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +125,27 @@ mod tests {
     fn test_display_cpu_features_template() {
         assert_eq!(CpuFeaturesTemplate::C3.to_string(), "C3".to_string());
         assert_eq!(CpuFeaturesTemplate::T2.to_string(), "T2".to_string());
+    }
+
+    #[test]
+    fn test_parse_cpu_features_template() {
+        for s in ["t2", "T2", " T2 "] {
+            assert_eq!(
+                CpuFeaturesTemplate::from_str(s),
+                Ok(CpuFeaturesTemplate::T2)
+            );
+        }
+        for s in ["c3", "C3"] {
+            assert_eq!(
+                CpuFeaturesTemplate::from_str(s),
+                Ok(CpuFeaturesTemplate::C3)
+            );
+        }
+        // "none" is handled at the API boundary (it clears the template), not
+        // here — it is not a template name.
+        for s in ["", "none", "t2a", "haswell"] {
+            assert_eq!(CpuFeaturesTemplate::from_str(s), Err(UnknownCpuTemplate));
+        }
     }
 
     #[test]

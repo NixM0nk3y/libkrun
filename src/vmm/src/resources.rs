@@ -27,7 +27,7 @@ use crate::vmm_config::fs::*;
 use crate::vmm_config::kernel_bundle::{InitrdBundle, QbootBundle, QbootBundleError};
 use crate::vmm_config::kernel_bundle::{KernelBundle, KernelBundleError};
 use crate::vmm_config::kernel_cmdline::{KernelCmdlineConfig, KernelCmdlineConfigError};
-use crate::vmm_config::machine_config::{VmConfig, VmConfigError};
+use crate::vmm_config::machine_config::{CpuFeaturesTemplate, VmConfig, VmConfigError};
 #[cfg(feature = "net")]
 use crate::vmm_config::net::{NetBuilder, NetworkInterfaceConfig, NetworkInterfaceError};
 use crate::vmm_config::vsock::*;
@@ -259,6 +259,17 @@ impl VmResources {
     /// Returns the VmConfig.
     pub fn vm_config(&self) -> &VmConfig {
         &self.vm_config
+    }
+
+    /// Selects the CPU template used to mask the CPU features exposed to the
+    /// guest, or clears it with `None` (the default: no template, guest sees
+    /// the host feature set as filtered by the vendor transformer).
+    ///
+    /// Order-independent with respect to [`Self::set_vm_config`]: that method
+    /// only overwrites `cpu_template` when the incoming config carries one, so
+    /// a template set here survives a later `set_vm_config` call.
+    pub fn set_cpu_template(&mut self, cpu_template: Option<CpuFeaturesTemplate>) {
+        self.vm_config.cpu_template = cpu_template;
     }
 
     /// Set the machine configuration of the microVM.

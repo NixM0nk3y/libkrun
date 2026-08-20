@@ -58,12 +58,16 @@ use vmm::vmm_config::block::{BlockDeviceConfig, BlockRootConfig};
 use vmm::vmm_config::external_kernel::{ExternalKernel, KernelFormat};
 #[cfg(not(feature = "tee"))]
 use vmm::vmm_config::firmware::FirmwareConfig;
+// Only the Linux/x86_64 vCPU setup consults the CPU template; see
+// krun_set_cpu_template.
 #[cfg(not(feature = "tee"))]
 use vmm::vmm_config::fs::FsDeviceConfig;
 use vmm::vmm_config::kernel_bundle::KernelBundle;
 #[cfg(feature = "tee")]
 use vmm::vmm_config::kernel_bundle::{InitrdBundle, QbootBundle};
 use vmm::vmm_config::kernel_cmdline::{DEFAULT_KERNEL_CMDLINE, KernelCmdlineConfig};
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use vmm::vmm_config::machine_config::CpuFeaturesTemplate;
 use vmm::vmm_config::machine_config::VmConfig;
 #[cfg(feature = "net")]
 use vmm::vmm_config::net::NetworkInterfaceConfig;
@@ -1041,6 +1045,74 @@ pub extern "C" fn krun_set_vm_config(ctx_id: u32, num_vcpus: u8, ram_mib: u32) -
     }
 
     KRUN_SUCCESS
+}
+
+/// Selects a CPU template, masking the CPU features advertised to the guest
+/// down to a fixed baseline so the same workload sees the same CPU regardless
+/// of the host it lands on.
+///
+/// The template is applied to the KVM-supported CPUID after the vendor
+/// transformer runs, and is purely subtractive — it hides features, it never
+/// synthesises ones the host lacks, so there is no emulation and no cost on the
+/// hot path.
+///
+/// Order-independent with respect to `krun_set_vm_config`: a template set here
+/// is not clobbered by a later `krun_set_vm_config` call.
+///
+/// Only takes effect on Linux/x86_64, where the masking is applied during vCPU
+/// setup; elsewhere it returns `-ENOTSUP` rather than silently doing nothing.
+///
+/// # Safety
+///
+/// `c_template` must be a valid NUL-terminated C string, or NULL.
+#[allow(clippy::missing_safety_doc)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn krun_set_cpu_template(ctx_id: u32, c_template: *const c_char) -> i32 {
+    unsafe {
+        if c_template.is_null() {
+            return -libc::EINVAL;
+        }
+
+        let template = match CStr::from_ptr(c_template).to_str() {
+            Ok(template) => template,
+            Err(_) => return -libc::EINVAL,
+        };
+
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            // "none" is the documented way to clear a previously set template;
+            // it is not a template name, so it is handled before parsing.
+            let cpu_template = if template.trim().eq_ignore_ascii_case("none") {
+                None
+            } else {
+                match template.parse::<CpuFeaturesTemplate>() {
+                    Ok(parsed) => Some(parsed),
+                    Err(e) => {
+                        warn!("Rejecting CPU template {template:?}: {e}");
+                        return -libc::EINVAL;
+                    }
+                }
+            };
+
+            match CTX_MAP.lock().unwrap().entry(ctx_id) {
+                Entry::Occupied(mut ctx_cfg) => {
+                    ctx_cfg.get_mut().vmr.set_cpu_template(cpu_template);
+                }
+                Entry::Vacant(_) => return -libc::ENOENT,
+            }
+
+            KRUN_SUCCESS
+        }
+
+        // No masking is applied outside Linux/x86_64 (the aarch64 and Hypervisor
+        // .framework paths never consult `cpu_template`), so report that rather
+        // than accepting a template that would not be honoured.
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        {
+            let _ = (ctx_id, template);
+            -libc::ENOTSUP
+        }
+    }
 }
 
 #[allow(clippy::missing_safety_doc)]

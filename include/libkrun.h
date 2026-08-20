@@ -80,6 +80,46 @@ int32_t krun_free_ctx(uint32_t ctx_id);
 int32_t krun_set_vm_config(uint32_t ctx_id, uint8_t num_vcpus, uint32_t ram_mib);
 
 /**
+ * Selects a CPU template, masking the CPU features advertised to the guest down
+ * to a fixed baseline so the same workload sees the same CPU regardless of the
+ * host it lands on.
+ *
+ * The masking is purely subtractive: it hides features the host has, it never
+ * synthesises features the host lacks. There is no emulation and no cost on the
+ * hot path.
+ *
+ * Templates:
+ *  "t2"   - Intel Haswell baseline. Clears AVX-512 (F/DQ/CD/BW/ER/PF/IFMA),
+ *           SHA, RTM, HLE, MPX, RDSEED, ADX, CLWB, CLFLUSHOPT and SGX, and
+ *           zeroes the corresponding XSAVE state sizes in CPUID leaf 0xD so the
+ *           guest kernel never enables the state — masked instructions #UD
+ *           rather than quietly executing.
+ *  "c3"   - An older, more conservative Intel baseline.
+ *  "none" - Clears any previously selected template (the default).
+ *
+ * Both templates are Intel-derived; on an AMD host they do not yield a
+ * bit-identical CPUID to an Intel host, though the masked features are still
+ * hidden on both.
+ *
+ * Order-independent with respect to krun_set_vm_config: a template set here is
+ * not clobbered by a later krun_set_vm_config call.
+ *
+ * Arguments:
+ *  "ctx_id"       - the configuration context ID.
+ *  "cpu_template" - the template name, as above (case-insensitive).
+ *
+ * Returns:
+ *  Zero on success, -EINVAL on an unknown template name, -ENOTSUP on a
+ *  platform where the template would not be honoured (anything other than
+ *  Linux/x86_64), or another negative error number on failure.
+ *
+ * NB: the parameter is named "cpu_template", not "template", because this
+ * header is included from C++ (see the extern "C" guard above) where
+ * "template" is a reserved keyword.
+ */
+int32_t krun_set_cpu_template(uint32_t ctx_id, const char *cpu_template);
+
+/**
  * The virtiofs tag used for the root filesystem. Can be used with krun_add_virtiofs*
  * for more control over root filesystem parameters (e.g. read-only, DAX window size).
  */
